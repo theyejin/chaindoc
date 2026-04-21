@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>后台管理中心</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vditor/dist/index.css" />
+    <script src="https://cdn.jsdelivr.net/npm/vditor/dist/index.min.js"></script>
+    <style>
+        body { display: flex; height: 100vh; margin: 0; background: #f4f7f6; font-family: sans-serif; }
+        .sidebar { width: 220px; background: #2c3e50; color: white; padding: 20px; }
+        .sidebar a { color: #bdc3c7; text-decoration: none; margin: 15px 0; display: block; font-size: 14px; cursor: pointer; }
+        .sidebar a:hover { color: #00b96b; }
+        .main { flex: 1; padding: 30px; overflow-y: auto; }
+        .card { background: white; padding: 25px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .btn { padding: 8px 15px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; }
+        .btn-primary { background: #00b96b; color: white; }
+        .btn-secondary { background: #95a5a6; color: white; }
+        .btn-danger { background: #ff4d4f; color: white; }
+        .search-box { padding: 8px; width: 250px; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 15px; }
+        input, select { padding: 8px; border: 1px solid #ddd; border-radius: 4px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px; border-bottom: 1px solid #eee; text-align: left; }
+    </style>
+</head>
+<body>
+    <div class="sidebar">
+        <h3 style="color:#00b96b">DOCS ADMIN</h3>
+        <a onclick="showTab('list-tab')">文章管理</a>
+        <a onclick="showTab('post-tab', true)">发布新文章</a>
+        <a onclick="showTab('cat-tab')">栏目管理</a>
+        <a onclick="showTab('setting-tab')">系统设置</a>
+        <button onclick="logout()" style="margin-top:30px; width:100%; color:#ff4d4f; border:none; background:none; cursor:pointer;">退出登录</button>
+    </div>
+
+    <div class="main">
+        <div id="list-tab" class="card">
+            <h3>文章管理</h3>
+            <input type="text" id="adminDocSearch" class="search-box" placeholder="搜索文章标题..." oninput="filterAdminDocs()">
+            <table>
+                <thead><tr><th>标题</th><th>所属栏目</th><th>排序</th><th>操作</th></tr></thead>
+                <tbody id="docTableBody"></tbody>
+            </table>
+        </div>
+
+        <div id="post-tab" class="card" style="display:none;">
+            <h3 id="postTitle">发布新文章</h3>
+            <div style="display:flex; flex-direction:column; gap:15px;">
+                <input type="text" id="docTitle" placeholder="文章标题">
+                <div style="display:flex; gap:10px;">
+                    <select id="docCatSelect"></select>
+                    <input type="number" id="docSort" placeholder="排序号" value="0">
+                    <input type="date" id="docDate">
+                </div>
+                <div id="vditor"></div>
+                <div style="display:flex; gap:10px;">
+                    <button onclick="saveDoc()" class="btn btn-primary">确认保存提交</button>
+                    <button onclick="cancelPost()" class="btn btn-secondary">取消返回</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="cat-tab" class="card" style="display:none;">
+            <h3>栏目管理</h3>
+            <div style="background:#f9f9f9; padding:15px; border-radius:6px; display:flex; gap:10px; margin-bottom:20px;">
+                <input type="text" id="catNameInput" placeholder="新栏目名称">
+                <input type="number" id="catSortInput" placeholder="排序" value="0" style="width:70px;">
+                <button onclick="addCategory()" class="btn btn-primary">添加栏目</button>
+            </div>
+            <table>
+                <thead><tr><th>栏目名称</th><th>排序</th><th>操作</th></tr></thead>
+                <tbody id="catTableBody"></tbody>
+            </table>
+        </div>
+
+        <div id="setting-tab" class="card" style="display:none;">
+            <h3>系统设置</h3>
+            <div style="display:flex; flex-direction:column; gap:15px; max-width:400px;">
+                <label>首页顶部标题：</label>
+                <input type="text" id="siteTitleInput">
+                <button onclick="saveSettings()" class="btn btn-primary">更新标题</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 页面加载时检查认证
+        async function checkAuthAndInit() {
+            try {
+                const res = await fetch('/api/check-auth').then(r => r.json());
+                if (!res.loggedIn) {
+                    location.href = '/login.html';
+                    return;
+                }
+                // 初始化Vditor和页面
+                initVditor();
+                // 加载初始数据
+                await new Promise(r => setTimeout(r, 100)); // 等待Vditor初始化
+                showTab('list-tab');
+            } catch (err) {
+                console.error('认证检查失败:', err);
+                location.href = '/login.html';
+            }
+        }
+
+        let vditor = null;
+        function initVditor() {
+            if (!vditor) {
+                vditor = new Vditor('vditor', { 
+                    height: 450, 
+                    upload: { url: '/api/editor/upload' },
+                    cache: { enable: false }
+                });
+            }
+        }
+        
+        let currentDocId = null;
+        let allDocs = [];
+
+        async function showTab(id, isNew = false) {
+            // 如果是切换到发布页且是“新增”模式，重置所有项
+            if (isNew) {
+                currentDocId = null;
+                document.getElementById('postTitle').innerText = '发布新文章';
+                document.getElementById('docTitle').value = '';
+                document.getElementById('docSort').value = '0';
+                document.getElementById('docDate').valueAsDate = new Date();
+                vditor.setValue('');
+            }
+
+            ['cat-tab', 'list-tab', 'post-tab', 'setting-tab'].forEach(t => {
+                document.getElementById(t).style.display = (t === id) ? 'block' : 'none';
+            });
+
+            if (id === 'list-tab') loadDocs();
+            if (id === 'cat-tab') loadCatsTable();
+            if (id === 'setting-tab') loadSettings();
+            if (id === 'post-tab') await loadCatsForSelect();
+        }
+
+        async function loadCatsForSelect() {
+            const cats = await fetch('/api/categories').then(r => r.json());
+            const sel = document.getElementById('docCatSelect');
+            const savedVal = sel.value; // 保留当前选中的值（如果有）
+            sel.innerHTML = '<option value="">选择栏目</option>';
+            cats.forEach(c => sel.innerHTML += `<option value="${c.id}">${c.name}</option>`);
+            if(savedVal) sel.value = savedVal;
+        }
+
+        // --- 核心修复：保存函数 ---
+        async function saveDoc() {
+            const data = {
+                title: document.getElementById('docTitle').value.trim(),
+                cat_id: parseInt(document.getElementById('docCatSelect').value),
+                content: vditor.getValue(),
+                publish_date: document.getElementById('docDate').value,
+                sort_order: parseInt(document.getElementById('docSort').value || 0)
+            };
+
+            if (!data.title || !data.cat_id) return alert('标题和栏目不能为空！');
+
+            // 严谨判定 URL 和 Method
+            const isEdit = (currentDocId !== null && currentDocId !== undefined);
+            const url = isEdit ? `/api/save-doc/${currentDocId}` : '/api/save-doc';
+            const method = isEdit ? 'PUT' : 'POST';
+
+            try {
+                const res = await fetch(url, {
+                    method: method,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                }).then(r => r.json());
+
+                if (res.status === 'success') {
+                    alert('操作成功！');
+                    currentDocId = null; // 必须清除ID，防止下次新增变修改
+                    await loadDocs(); // 重新加载数据
+                    showTab('list-tab');
+                } else {
+                    alert('保存失败：' + (res.message || '未知错误'));
+                }
+            } catch (e) {
+                alert('网络错误，无法连接到服务器');
+            }
+        }
+
+        // --- 核心修复：编辑函数 ---
+        async function editDoc(id) {
+            try {
+                const doc = await fetch(`/api/docs/${id}`).then(r => r.json());
+                if(!doc) return alert("未找到该文章");
+                
+                currentDocId = id; // 先锁定ID
+                
+                await showTab('post-tab'); // 切换页签
+                
+                document.getElementById('postTitle').innerText = '正在编辑：' + doc.title;
+                document.getElementById('docTitle').value = doc.title;
+                document.getElementById('docSort').value = doc.sort_order;
+                document.getElementById('docDate').value = doc.publish_date;
+                
+                // 确保栏目选中
+                await loadCatsForSelect();
+                document.getElementById('docCatSelect').value = doc.cat_id;
+                
+                // 确保 Vditor 渲染完成
+                vditor.setValue(doc.content || '');
+            } catch (err) {
+                alert("加载失败");
+            }
+        }
+
+        // --- 其余逻辑保持严谨 ---
+        async function loadDocs() {
+            allDocs = await fetch('/api/docs').then(r => r.json());
+            renderAdminDocs(allDocs);
+        }
+
+        function renderAdminDocs(data) {
+            const tbody = document.getElementById('docTableBody');
+            tbody.innerHTML = data.map(d => `<tr>
+                <td>${d.title}</td><td>${d.cat_name || '未分类'}</td><td>${d.sort_order}</td>
+                <td>
+                    <button class="btn btn-primary" onclick="editDoc(${d.id})">编辑</button>
+                    <button class="btn btn-danger" onclick="delDoc(${d.id})">删除</button>
+                </td>
+            </tr>`).join('');
+        }
+
+        function filterAdminDocs() {
+            const kw = document.getElementById('adminDocSearch').value.toLowerCase();
+            renderAdminDocs(allDocs.filter(d => d.title.toLowerCase().includes(kw)));
+        }
+
+        function cancelPost() { currentDocId = null; showTab('list-tab'); }
+
+        async function delDoc(id) {
+            if(confirm('确定删除此文章？')) {
+                await fetch(`/api/docs/${id}`, {method:'DELETE'});
+                loadDocs();
+            }
+        }
+
+        async function loadCatsTable() {
+            const cats = await fetch('/api/categories').then(r => r.json());
+            document.getElementById('catTableBody').innerHTML = cats.map(c => `<tr>
+                <td>${c.name}</td><td>${c.sort_order}</td>
+                <td><button onclick="delCat(${c.id})" style="color:red">删除</button></td>
+            </tr>`).join('');
+        }
+
+        async function addCategory() {
+            const name = document.getElementById('catNameInput').value;
+            const sort = document.getElementById('catSortInput').value;
+            if(!name) return alert('名称必填');
+            await fetch('/api/categories', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, sort_order:sort}) });
+            document.getElementById('catNameInput').value = '';
+            loadCatsTable();
+        }
+
+        async function loadSettings() {
+            const s = await fetch('/api/settings').then(r => r.json());
+            document.getElementById('siteTitleInput').value = s.site_title;
+        }
+
+        async function saveSettings() {
+            const site_title = document.getElementById('siteTitleInput').value;
+            await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({site_title}) });
+            alert('标题已更新');
+        }
+
+        async function delCat(id) {
+            if(confirm('确定删除栏目及其下所有文章？')) {
+                await fetch(`/api/categories/${id}`, {method:'DELETE'});
+                loadCatsTable();
+            }
+        }
+
+        async function logout() {
+            await fetch('/api/logout', {method:'POST'});
+            location.href = '/login.html';
+        }
+
+        // 页面加载时初始化
+        checkAuthAndInit();
+    </script>
+</body>
+</html>

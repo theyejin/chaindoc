@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head><title>登录</title></head>
+<body style="display:flex; justify-content:center; align-items:center; height:100vh; background:#f0f2f5;">
+    <div style="background:#fff; padding:40px; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,0.1); width:300px;">
+        <h2 style="margin-top:0">管理员登录</h2>
+        <input type="text" id="u" placeholder="用户名 (admin)" style="width:100%; margin-bottom:15px; padding:10px; box-sizing:border-box;">
+        <input type="password" id="p" placeholder="密码 (123456)" style="width:100%; margin-bottom:20px; padding:10px; box-sizing:border-box;">
+        <button onclick="doLogin()" style="width:100%; padding:10px; background:#00b96b; color:#fff; border:none; border-radius:4px; cursor:pointer;">进入后台</button>
+    </div>
+    <script>
+        async function doLogin() {
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({username: u.value, password: p.value})
+            });
+            if (res.ok) location.href = '/admin.html';
+            else alert('账号密码错误');
+        }
+
+async function checkLogin() {
+    const res = await fetch('/api/check-auth').then(r => r.json());
+    if (res.loggedIn) {
+        location.href = '/admin.html'; // 已登录，直接跳后台
+    }
+}
+checkLogin(); // 页面加载即执行
+
+    </script>
+</body>
+</html>
